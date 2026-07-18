@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/gordonklaus/portaudio"
@@ -388,10 +389,12 @@ func main() {
 	slowWeighting := newTimeWeighting(1.0)   // 1 second for LAS
 	fastWeighting := newTimeWeighting(0.125) // 0.125 second for LAF
 
-	callbackCount := 0
+	// callbackCount is incremented from the PortAudio callback thread and read
+	// by the watchdog goroutine, so it must be accessed atomically.
+	var callbackCount int64
 	stream, err := portaudio.OpenDefaultStream(channels, 0, sampleRate, 0, func(in []float32) {
-		callbackCount++
-		processAudioChunk(in, m, aFilter, slowWeighting, fastWeighting, callbackCount)
+		n := atomic.AddInt64(&callbackCount, 1)
+		processAudioChunk(in, m, aFilter, slowWeighting, fastWeighting, int(n))
 	})
 
 	if err != nil {
@@ -406,6 +409,32 @@ func main() {
 	}
 	defer stream.Close()
 	log.Printf("Audio stream started successfully - now capturing audio")
+
+	// Watchdog: PortAudio silently stops invoking the callback if the USB audio
+	// device drops off the bus and re-enumerates (common on the Pi, error -71).
+	// The process stays up and keeps serving the last-computed gauge values, so
+	// nothing notices. Detect a stalled stream by watching the callback counter;
+	// if it stops advancing, exit non-zero and let systemd (Restart=always)
+	// relaunch us against the current device.
+	const watchdogInterval = 10 * time.Second
+	const watchdogStallLimit = 3 // consecutive intervals with no callbacks (~30s)
+	go func() {
+		var stalls int
+		last := atomic.LoadInt64(&callbackCount)
+		for range time.Tick(watchdogInterval) {
+			now := atomic.LoadInt64(&callbackCount)
+			if now == last {
+				stalls++
+				log.Printf("Watchdog: no audio callbacks in %s (%d/%d)", watchdogInterval, stalls, watchdogStallLimit)
+				if stalls >= watchdogStallLimit {
+					log.Fatalf("Watchdog: audio stream stalled (no callbacks for ~%s) - exiting for restart", time.Duration(stalls)*watchdogInterval)
+				}
+			} else {
+				stalls = 0
+			}
+			last = now
+		}
+	}()
 
 	http.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{Registry: registry}))
 	log.Printf("Starting HTTP server on %s", *flagAddr)

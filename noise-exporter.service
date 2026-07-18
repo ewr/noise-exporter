@@ -5,6 +5,11 @@ Description=Noise Exporter
 ExecStart=/usr/bin/noise-exporter -addr=:9900
 Environment=JACK_NO_START_SERVER=1
 
+# Recover automatically. The watchdog in the exporter exits non-zero if the
+# audio callback stalls (e.g. USB device re-enumeration); systemd relaunches it.
+Restart=always
+RestartSec=5
+
 # Process priority (-20 to 19, lower = higher priority)
 Nice=-10
 

@@ -106,7 +106,7 @@ func TestTimeWeighting(t *testing.T) {
 	// Feed constant value and check convergence
 	var result float64
 	for i := 0; i < int(5*48000); i++ { // 5 seconds worth
-		result = slowWeighting.process(steadyValue)
+		result = slowWeighting.process(steadyValue, 1)
 	}
 	
 	// After 5 time constants, should be within 1% of target
@@ -135,12 +135,12 @@ func TestTimeWeightingTimeConstants(t *testing.T) {
 			samples := int(tc.timeConstant * 48000) // 1 time constant worth
 			
 			// Initialize with 0
-			tw.process(0)
+			tw.process(0, 1)
 			
 			var result float64
 			// Feed the step input
 			for i := 0; i < samples; i++ {
-				result = tw.process(steadyValue)
+				result = tw.process(steadyValue, 1)
 			}
 			
 			// Should be approximately 63% of the way from 0 to steadyValue
